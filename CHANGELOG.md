@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.2 — 2026-12-10
+
+- Esportazione più robusta: un comando che QLab rifiuta non blocca più l'invio. Viene saltato, il resto del progetto viene comunque scritto e il riepilogo dice quale comando manca e perché.
+- Se l'invio si ferma, il messaggio di errore indica in quale fase (pool, comandi, brano, Audio/Video cue, Start cue, LTC, ordine dei brani), così il problema si trova subito.
+- Il riordino finale dei brani in QLab, se fallisce, diventa un avviso invece di bloccare tutto.
+
 ## 0.9.1 — 2026-11-27
 
 - Interfaccia con i colori del logo (grafite, blu, verde, rosso, viola); arancione solo per gli avvisi.
