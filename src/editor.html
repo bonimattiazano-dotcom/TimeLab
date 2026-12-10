@@ -1774,7 +1774,7 @@ function buildPoolScript(){
   L.push('property keyCats : '+asList(keyC));
   L.push('property nameList : '+asList(nameL));
   L.push('property nameCats : '+asList(nameC));
-  L.push('global report, poolOpen, poolMute, poolLx, keyCache, idCache, poolIDs, wantIDs, wantTimes, wantColors, syncMode, mainCueList, doneGroups, totAdd, totDel, totKept, missingAudio, ltcScript, ltcDir, ltcWarn, ltcCount');
+  L.push('global report, poolOpen, poolMute, poolLx, keyCache, idCache, poolIDs, wantIDs, wantTimes, wantColors, syncMode, mainCueList, doneGroups, totAdd, totDel, totKept, missingAudio, ltcScript, ltcDir, ltcWarn, ltcCount, stage');
   L.push('');
   L.push('-- 1. Brani della scaletta già presenti in QLab: si sincronizzano');
   L.push('set syncMode to '+asq(['replace','add','new'].includes(st.syncMode)?st.syncMode:'replace'));
@@ -1787,13 +1787,19 @@ function buildPoolScript(){
   L.push('\tend try');
   L.push('end tell');
   L.push('');
+  L.push('-- se qualcosa si blocca, l\'errore dice in quale fase (e per quale comando o brano)');
+  L.push('set stage to "preparazione"');
+  L.push('try');
   L.push('-- 2. Pool in cima alla lista, riordinato in sotto-gruppi per categoria');
+  L.push('set stage to "creazione dei gruppi pool"');
   { const usesLx=XT.some(({t})=>(t.markers||[]).some(m=>m.actions.some(a=>isLxKey(a.t))));
     L.push(usesLx ? 'set poolLx to my getPool('+asq(st.poolLx||'---LUCI---')+', "purple")' : 'set poolLx to missing value'); }
   L.push('set poolMute to my getPool('+asq(st.poolMute||'---MUTE---')+', "red")');
   L.push('set poolOpen to my getPool('+asq(st.poolOpen||'---OPEN---')+', "green")');
+  L.push('set stage to "riordino del pool"');
   L.push('my reorganize(poolOpen, true)');
   L.push('my reorganize(poolMute, false)');
+  L.push('set stage to "lettura del pool"');
   L.push('my buildCache()');
   L.push('');
   const used=new Map();
@@ -1807,6 +1813,7 @@ function buildPoolScript(){
       // "Tutti": il sotto-gruppo deve contenere ogni comando della categoria, uno per uno
       const members=targets.filter(x=>!x.special && x.cat===t.poolCat);
       L.push('-- Tutti · '+t.poolCat+' ('+(isOpen?'open':'mute')+'): '+members.length+' comandi singoli nel sotto-gruppo');
+      L.push('set stage to '+asq('comandi «Tutti · '+t.poolCat+'»'));
       for(const x of members){
         const nm=x.single?x.label:x.label+(isOpen?' open':' mute'); const ms=x.msgs(op,st);
         if(ms.length===1){ const m=ms[0]; L.push('my getCmd('+asq(nm)+', '+asq(poolNumber(x,op))+', '+isOpen+', "'+m.cmd+'", '+m.ch+', '+ab1(m)+', '+m.b2+', '+asq(x.cat)+')'); }
@@ -1817,16 +1824,24 @@ function buildPoolScript(){
     }
     const name=t.single?t.label:t.label+(isOpen?' open':' mute');
     const msgs=t.msgs(op,st);
+    // un comando che QLab rifiuta non blocca l'invio: viene saltato e segnalato nel riepilogo
+    L.push('set '+vn+' to missing value');
+    L.push('try');
     if(msgs.length===1){
       const m=msgs[0];
-      L.push('set '+vn+' to my getCmd('+asq(name)+', '+asq(poolNumber(t,op))+', '+isOpen+', "'+m.cmd+'", '+m.ch+', '+ab1(m)+', '+m.b2+', '+asq(t.cat)+')');
+      L.push('\tset '+vn+' to my getCmd('+asq(name)+', '+asq(poolNumber(t,op))+', '+isOpen+', "'+m.cmd+'", '+m.ch+', '+ab1(m)+', '+m.b2+', '+asq(t.cat)+')');
     } else {
       const lst='{'+msgs.map(m=>'{"'+m.cmd+'", '+m.ch+', '+ab1(m)+', '+m.b2+'}').join(', ')+'}';
-      L.push('set '+vn+' to my getCmdGroup('+asq(name)+', '+isOpen+', '+lst+', '+asq(t.cat)+')');
+      L.push('\tset '+vn+' to my getCmdGroup('+asq(name)+', '+isOpen+', '+lst+', '+asq(t.cat)+')');
     }
+    L.push('on error errMsg number errNum');
+    L.push('\tif errNum is -128 then error number -128');
+    L.push('\tset end of report to "W|comando " & '+asq(name)+' & " non creato in QLab (" & errNum & ": " & errMsg & ")"');
+    L.push('end try');
   }
   L.push('');
   L.push('-- 4. Brani, nell\'ordine della scaletta');
+  L.push('set stage to "brani"');
   L.push('set doneGroups to {}');
   L.push('set ltcWarn to {}');
   L.push('set ltcCount to 0');
@@ -1849,20 +1864,31 @@ function buildPoolScript(){
     L.push('\tmy doTrack('+t.id+', '+asq(t.qid||'')+', '+asq(name)+', '+asq(t.audioPath||'')+', '+asq(t.audioName||'')+', '+asq(String(t.audioName||'').replace(/([\[\]*?\\])/g,'\\$1'))+', '+off.toFixed(3)+', '+wl+', '+ltcHour(t)+', '+Math.ceil((+t.duration||0)+off)+', '+asq(t.videoPath||'')+', '+asq(t.videoName||'')+', '+asq(String(t.videoName||'').replace(/([\[\]*?\\])/g,'\\$1'))+', '+(t.videoName&&videoAudioOff(t)?'true':'false')+') -- '+(n+1)+'. '+acts.length+' Start cue');
     L.push('on error errMsg number errNum');
     L.push('\tif errNum is -128 then error number -128');
-    L.push('\tset end of report to "E|'+t.id+'|" & errMsg');
+    L.push('\tset end of report to "E|'+t.id+'|" & errMsg & " (" & errNum & ", fase: " & stage & ")"');
     L.push('\tset end of missingAudio to '+asq(name+' (errore)'));
     L.push('end try');
   });
   if(reorder){
     L.push('');
     L.push('-- 5. Ordine: i brani vengono rimessi in fondo alla loro lista nella sequenza della scaletta');
+    L.push('set stage to "ordine dei brani"');
     L.push('repeat with g in doneGroups');
-    L.push('\t'+T);
-    L.push('\t\tset p to parent of (contents of g)');
-    L.push('\t\tmove cue id (uniqueID of (contents of g)) of p to end of p');
-    L.push('\tend tell');
+    L.push('\ttry');
+    L.push('\t\t'+T);
+    L.push('\t\t\tset p to parent of (contents of g)');
+    L.push('\t\t\tmove cue id (uniqueID of (contents of g)) of p to end of p');
+    L.push('\t\tend tell');
+    L.push('\ton error errMsg number errNum');
+    L.push('\t\tif errNum is -128 then error number -128');
+    L.push('\t\tset end of report to "W|ordine dei brani non aggiornato (" & errNum & ": " & errMsg & ")"');
+    L.push('\t\texit repeat');
+    L.push('\tend try');
     L.push('end repeat');
   }
+  L.push('on error errMsg number errNum');
+  L.push('\tif errNum is -128 then error number -128');
+  L.push('\terror (errMsg & " [fase: " & stage & "]") number errNum');
+  L.push('end try');
   L.push('');
   L.push('if not viaRunner then tell me to activate');
   L.push('set msg to "Inviati " & ((count of doneGroups) as text) & " brani: " & totAdd & " Start cue aggiunte, " & totDel & " rimosse, " & totKept & " già a posto."');
@@ -1999,6 +2025,7 @@ on existingOf(nameList)
 end existingOf
 
 on doTrack(tid, qid, gname, aPath, aName, aGlob, aOffset, wl, ltcHour, fbDur, vPath, vName, vGlob, vMute)
+	set stage to "gruppo del brano"
 	set g to missing value
 	if syncMode is not "new" then
 		-- 1. lo stesso gruppo dell'ultimo invio (anche se nel frattempo il brano è stato rinominato)
@@ -2029,6 +2056,7 @@ on doTrack(tid, qid, gname, aPath, aName, aGlob, aOffset, wl, ltcHour, fbDur, vP
 		end tell
 	end if
 	-- audio: se nel gruppo non c'è ancora un Audio cue lo crea (quelli esistenti non vengono toccati)
+	set stage to "Audio cue"
 	set audioCue to my firstAudio(g)
 	if audioCue is missing value and withAudio and (aPath is not "" or aName is not "") then
 		set audioFile to my findAudio(aPath, aName, aGlob)
@@ -2044,6 +2072,7 @@ on doTrack(tid, qid, gname, aPath, aName, aGlob, aOffset, wl, ltcHour, fbDur, vP
 		end if
 	end if
 	-- video: se nel gruppo non c'è ancora una Video cue la crea (quelle esistenti non vengono toccate)
+	set stage to "Video cue"
 	set videoCue to my firstVideo(g)
 	if videoCue is missing value and withAudio and (vPath is not "" or vName is not "") then
 		set videoFile to my findAudio(vPath, vName, vGlob)
@@ -2070,11 +2099,12 @@ on doTrack(tid, qid, gname, aPath, aName, aGlob, aOffset, wl, ltcHour, fbDur, vP
 			end tell
 		end try
 	end if
+	set stage to "Start cue"
 	set wantIDs to {}
 	set wantTimes to {}
 	set wantColors to {}
 	repeat with w in wl
-		my want(item 1 of w, item 2 of w, item 3 of w)
+		if (item 1 of w) is not missing value then my want(item 1 of w, item 2 of w, item 3 of w)
 	end repeat
 	if isNew then
 		set res to my syncStarts(g, "new")
@@ -2084,7 +2114,9 @@ on doTrack(tid, qid, gname, aPath, aName, aGlob, aOffset, wl, ltcHour, fbDur, vP
 	set totAdd to totAdd + (item 1 of res)
 	set totDel to totDel + (item 2 of res)
 	set totKept to totKept + (item 3 of res)
+	set stage to "LTC"
 	if ltcOn then my doLTC(g, gname, ltcHour, fbDur)
+	set stage to "riepilogo del brano"
 	set end of doneGroups to g
 	-- per l'editor: id del gruppo e percorso del file che QLab usa davvero
 	set ap to ""
@@ -2822,6 +2854,7 @@ function applySendReport(lines){
     }
     if(p[0]==='V'){ const t=trackById(+p[1]); const vp=p.slice(2).join('|'); if(t&&vp){ if(!t.videoName||baseName(vp).toLowerCase()===String(t.videoName).toLowerCase()) t.videoPath=vp;
         else warn.push(esc(trackGroupName(t,st.tracks.indexOf(t)))+': in QLab il video è <b>'+esc(baseName(vp))+'</b>, nell\'editor <b>'+esc(t.videoName)+'</b> (il file in QLab non è stato cambiato)'); } }
+    if(p[0]==='W'){ warn.push(esc(p.slice(1).join('|'))); continue; }
     if(p[0]==='E'){ const t=trackById(+p[1]); errs.push(esc(t?trackGroupName(t,st.tracks.indexOf(t)):'?')+': '+esc(p.slice(2).join('|'))); }
   }
   const cur=curTrack(); if(cur){ st.audioPath=cur.audioPath; st.audioName=cur.audioName; st.videoPath=cur.videoPath; }
